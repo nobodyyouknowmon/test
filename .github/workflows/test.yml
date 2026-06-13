@@ -1,0 +1,46 @@
+name: testing-tails
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-job:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Enable
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Restart-Service -Name TermService -Force
+
+      - name: Create User
+        run: |
+          $securePass = ConvertTo-SecureString -AsPlainText "${{ secrets.RPW }}" -Force
+          New-LocalUser -Name "tester" -Password $securePass -AccountNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member "tester"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "tester"
+
+      - name: Install Tailscale
+        run: |
+          $url = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
+          $out = "$env:TEMP\tailscale.msi"
+          Invoke-WebRequest -Uri $url -OutFile $out
+          Start-Process msiexec.exe -ArgumentList "/i $out /quiet /norestart" -Wait
+
+      - name: Connect
+        run: |
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=gh-runner-${{ github.run_id }}
+          $ip = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          echo "TS_IP=$ip" >> $env:GITHUB_ENV
+
+      - name: Show Info
+        run: |
+          Write-Host "IP: $env:TS_IP"
+
+      - name: Keep Alive
+        run: |
+          while ($true) {
+            Start-Sleep -Seconds 300
+          }
